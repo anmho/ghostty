@@ -13,7 +13,7 @@ enum QuickTerminalPosition: String {
         guard let screen = window.screen ?? NSScreen.main else { return }
         window.setFrame(.init(
             origin: window.frame.origin,
-            size: size.calculate(position: self, screenDimensions: screen.visibleFrame.size)
+            size: size.calculate(position: self, screenDimensions: screenDimensionsForSize(screen))
         ), display: false)
     }
 
@@ -58,8 +58,29 @@ enum QuickTerminalPosition: String {
 
     /// Get the configured frame size for initial positioning and animations.
     func configuredFrameSize(on screen: NSScreen, terminalSize: QuickTerminalSize) -> NSSize {
-        let dimensions = terminalSize.calculate(position: self, screenDimensions: screen.visibleFrame.size)
+        let dimensions = terminalSize.calculate(position: self, screenDimensions: screenDimensionsForSize(screen))
         return NSSize(width: dimensions.width, height: dimensions.height)
+    }
+
+    /// Returns the screen dimensions to use as the 100% reference for quick-terminal-size.
+    ///
+    /// visibleFrame excludes both the menu bar and the Dock. For top/bottom positions the
+    /// window is anchored at the visible-frame edge nearest the screen edge (visibleFrame.maxY
+    /// for top, visibleFrame.minY for bottom), so 100% should reach the opposite physical edge.
+    /// Using visibleFrame.height as the reference caps the window short of the Dock area.
+    private func screenDimensionsForSize(_ screen: NSScreen) -> CGSize {
+        switch self {
+        case .top:
+            // Anchor is visibleFrame.maxY; 100% should reach screen.frame.minY (physical bottom).
+            return CGSize(width: screen.visibleFrame.width,
+                          height: screen.visibleFrame.maxY - screen.frame.minY)
+        case .bottom:
+            // Anchor is visibleFrame.minY; 100% should reach screen.frame.maxY (physical top).
+            return CGSize(width: screen.visibleFrame.width,
+                          height: screen.frame.maxY - screen.visibleFrame.minY)
+        default:
+            return screen.visibleFrame.size
+        }
     }
 
     /// The initial point origin for this position.

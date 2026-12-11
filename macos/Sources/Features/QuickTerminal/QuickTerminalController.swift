@@ -33,6 +33,10 @@ class QuickTerminalController: BaseTerminalController {
     /// Tracks if we're currently handling a manual resize to prevent recursion
     private var isHandlingResize: Bool = false
 
+    /// Whether the quick terminal is currently in compact mode (toggled by cmd+enter).
+    /// Persists across hide/show cycles within the session.
+    private var isCompact: Bool = false
+
     /// This is set to false by init if the window managed by this controller should not be restorable.
     /// For example, terminals executing custom scripts are not restorable.
     let restorable: Bool
@@ -425,8 +429,17 @@ class QuickTerminalController: BaseTerminalController {
     private func animateWindowIn(window: NSWindow, from position: QuickTerminalPosition) {
         guard let screen = derivedConfig.quickTerminalScreen.screen else { return }
 
-        // Grab our last closed frame to use from the cache.
-        let closedFrame = screenStateCache.frame(for: screen)
+        // When compact, force the compact size regardless of cache.
+        // When not compact, always use configuredFrameSize (nil closedFrame) so
+        // a previously-saved compact frame in the cache never makes it reopen short.
+        let closedFrame: NSRect?
+        if isCompact {
+            let compactSize = NSSize(width: screen.visibleFrame.width, height: 400)
+            let base = screenStateCache.frame(for: screen)
+            closedFrame = NSRect(origin: base?.origin ?? .zero, size: compactSize)
+        } else {
+            closedFrame = nil
+        }
 
         // Move our window off screen to the initial animation position.
         position.setInitial(
@@ -666,8 +679,23 @@ class QuickTerminalController: BaseTerminalController {
     }
 
     @IBAction func toggleGhosttyFullScreen(_ sender: Any) {
-        guard let surface = focusedSurface?.surface else { return }
-        ghostty.toggleFullscreen(surface: surface)
+        toggleCompactSize()
+    }
+
+    private func toggleCompactSize() {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        isCompact.toggle()
+        let targetSize: NSSize
+        if isCompact {
+            // 400pt is the OSS Ghostty default (the ?? 400 fallback in QuickTerminalSize.calculate)
+            targetSize = NSSize(width: screen.visibleFrame.width, height: 400)
+        } else {
+            targetSize = position.configuredFrameSize(on: screen, terminalSize: derivedConfig.quickTerminalSize)
+        }
+        // Set size first so finalOrigin can measure window.frame dimensions correctly.
+        window.setFrame(NSRect(origin: window.frame.origin, size: targetSize), display: false)
+        let targetOrigin = position.finalOrigin(for: window, on: screen)
+        window.setFrame(NSRect(origin: targetOrigin, size: targetSize), display: true)
     }
 
     @IBAction func toggleTerminalInspector(_ sender: Any?) {
@@ -691,25 +719,9 @@ class QuickTerminalController: BaseTerminalController {
     }
 
     private func onToggleFullscreen() {
-        // We ignore the configured fullscreen style and always use non-native
-        // because the way the quick terminal works doesn't support native.
-        let mode: FullscreenMode
-        if NSApp.isFrontmost {
-            // If we're frontmost and we have a notch then we keep padding
-            // so all lines of the terminal are visible.
-            if window?.screen?.hasNotch ?? false {
-                mode = .nonNativePaddedNotch
-            } else {
-                mode = .nonNative
-            }
-        } else {
-            // An additional detail is that if the is NOT frontmost, then our
-            // NSApp.presentationOptions will not take effect so we must always
-            // do the visible menu mode since we can't get rid of the menu.
-            mode = .nonNativeVisibleMenu
-        }
-
-        toggleFullscreen(mode: mode)
+        // In the quick terminal, cmd+enter toggles compact/full height instead
+        // of entering native macOS fullscreen (which doesn't apply here).
+        toggleCompactSize()
     }
 
     @objc private func ghosttyConfigDidChange(_ notification: Notification) {
